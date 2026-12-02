@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>N+1問題 体感デモ</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #1a1d24;
+    --border: #2a2e38;
+    --text: #e8eaed;
+    --muted: #8b92a3;
+    --naive: #ef6a5a;
+    --cached: #4ade80;
+    --accent: #6ea8fe;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
+    padding: 24px 16px 60px;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin-bottom: 4px; }
+  .sub { color: var(--muted); margin-top: 0; margin-bottom: 24px; font-size: 0.9rem; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; margin-bottom: 20px;
+  }
+  .controls label { font-size: 0.85rem; color: var(--muted); }
+  input[type="range"] { width: 200px; }
+  #sizeValue { font-weight: 600; color: var(--accent); min-width: 48px; display: inline-block; }
+  button {
+    background: var(--accent); color: #0b1020; border: none; border-radius: 8px;
+    padding: 10px 20px; font-size: 0.95rem; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .info { font-size: 0.8rem; color: var(--muted); margin-bottom: 20px; }
+  .race {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+  }
+  @media (max-width: 560px) { .race { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px; display: flex; flex-direction: column; gap: 10px; min-height: 180px;
+  }
+  .card.naive { border-top: 3px solid var(--naive); }
+  .card.cached { border-top: 3px solid var(--cached); }
+  .card h2 { margin: 0; font-size: 1rem; }
+  .sizeTag {
+    font-size: 0.72rem; font-weight: 600; color: var(--muted);
+    background: #0b0d12; border: 1px solid var(--border); border-radius: 999px;
+    padding: 2px 9px; margin-left: 6px; vertical-align: middle;
+  }
+  .card .desc { color: var(--muted); font-size: 0.8rem; margin: 0; }
+  .clock {
+    font-size: 2.4rem; font-weight: 700; font-variant-numeric: tabular-nums;
+    margin: 6px 0;
+  }
+  .card.naive .clock { color: var(--naive); }
+  .card.cached .clock { color: var(--cached); }
+  .bar-outer { height: 8px; background: #0b0d12; border-radius: 4px; overflow: hidden; }
+  .bar-inner { height: 100%; width: 0%; transition: width 0.08s linear; }
+  .card.naive .bar-inner { background: var(--naive); }
+  .card.cached .bar-inner { background: var(--cached); }
+  .meta { font-size: 0.78rem; color: var(--muted); }
+  .result {
+    margin-top: 24px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; font-size: 0.9rem;
+  }
+  .result strong { color: var(--accent); }
+  .pending .clock::after { content: ""; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>N+1問題 体感デモ</h1>
+  <p class="sub">同じ「ユーザID→名前」の検索を、都度SELECT版と1回+キャッシュ版で同時に実行し、応答までの時間をストップウォッチで見比べます。</p>
+
+  <div class="controls">
+    <label for="size">検索件数: <span id="sizeValue">500</span>件</label>
+    <input type="range" id="size" min="20" max="2000" step="20" value="500" />
+    <button id="runBtn">同時に検索する</button>
+  </div>
+
+  <p class="info" id="dbInfo">接続先を確認中...</p>
+
+  <div class="race">
+    <div class="card naive" id="naiveCard">
+      <h2>A) 都度SELECT版(N+1) <span class="sizeTag" id="naiveSizeTag"></span></h2>
+      <p class="desc">IDひとつずつ、その都度DBに問い合わせる</p>
+      <div class="clock" id="naiveClock">0 ms</div>
+      <div class="bar-outer"><div class="bar-inner" id="naiveBar"></div></div>
+      <div class="meta" id="naiveMeta">まだ実行していません</div>
+    </div>
+    <div class="card cached" id="cachedCard">
+      <h2>B) 1回+キャッシュ版 <span class="sizeTag" id="cachedSizeTag"></span></h2>
+      <p class="desc">まとめて1回だけ取得し、メモリ上のMapから引く</p>
+      <div class="clock" id="cachedClock">0 ms</div>
+      <div class="bar-outer"><div class="bar-inner" id="cachedBar"></div></div>
+      <div class="meta" id="cachedMeta">まだ実行していません</div>
+    </div>
+  </div>
+
+  <div class="result" id="resultBox" style="display:none;"></div>
+</div>
+
+<script>
+  const sizeInput = document.getElementById('size');
+  const sizeValue = document.getElementById('sizeValue');
+  const runBtn = document.getElementById('runBtn');
+  const dbInfo = document.getElementById('dbInfo');
+
+  sizeInput.addEventListener('input', () => {
+    sizeValue.textContent = sizeInput.value;
+  });
+
+  fetch('/api/info').then(r => r.json()).then(info => {
+    const label = info.dbTarget === 'postgres'
+      ? 'PostgreSQL (Docker内、TCP/IP経由のネットワーク接続)'
+      : 'SQLite (ローカルファイル、ネットワークなし)';
+    dbInfo.textContent = '現在の接続先: ' + label;
+  }).catch(() => {
+    dbInfo.textContent = '接続先の確認に失敗しました(サーバーが起動しているか確認してください)';
+  });
+
+  // 一方の検索を実行し、ブラウザ側の体感時間をリアルタイムの時計で表示する
+  function runOne(mode, size, clockEl, barEl, metaEl, cardEl, sizeTagEl) {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      cardEl.classList.add('pending');
+      sizeTagEl.textContent = size + '件を検索中';
+      metaEl.textContent = '計測中...';
+      barEl.style.width = '0%';
+
+      // 見た目上、時間が経過していることが分かるように、live更新する
+      const timer = setInterval(() => {
+        const elapsed = performance.now() - start;
+        clockEl.textContent = elapsed.toFixed(0) + ' ms';
+        // バーは対数っぽく伸ばして、長時間でも画面内に収まるようにする
+        const pct = Math.min(95, Math.log10(elapsed + 1) * 35);
+        barEl.style.width = pct + '%';
+      }, 30);
+
+      fetch('/api/' + mode + '?size=' + size)
+        .then((r) => r.json())
+        .then((data) => {
+          clearInterval(timer);
+          const totalMs = performance.now() - start;
+          clockEl.textContent = totalMs.toFixed(0) + ' ms';
+          barEl.style.width = '100%';
+          cardEl.classList.remove('pending');
+          sizeTagEl.textContent = data.size + '件を検索';
+          metaEl.textContent =
+            '取得件数: ' + data.size + '件 / サーバー内処理: ' + data.serverMs.toFixed(1) +
+            'ms / SELECT回数: ' + data.selects;
+          resolve({ mode, totalMs, ...data });
+        })
+        .catch((err) => {
+          clearInterval(timer);
+          metaEl.textContent = 'エラー: ' + err;
+          resolve(null);
+        });
+    });
+  }
+
+  runBtn.addEventListener('click', async () => {
+    const size = Number(sizeInput.value);
+    runBtn.disabled = true;
+
+    const naiveClock = document.getElementById('naiveClock');
+    const naiveBar = document.getElementById('naiveBar');
+    const naiveMeta = document.getElementById('naiveMeta');
+    const naiveCard = document.getElementById('naiveCard');
+    const naiveSizeTag = document.getElementById('naiveSizeTag');
+
+    const cachedClock = document.getElementById('cachedClock');
+    const cachedBar = document.getElementById('cachedBar');
+    const cachedMeta = document.getElementById('cachedMeta');
+    const cachedCard = document.getElementById('cachedCard');
+    const cachedSizeTag = document.getElementById('cachedSizeTag');
+
+    // 2つを同時に(並行して)走らせる = レース形式
+    const [naiveResult, cachedResult] = await Promise.all([
+      runOne('naive', size, naiveClock, naiveBar, naiveMeta, naiveCard, naiveSizeTag),
+      runOne('cached', size, cachedClock, cachedBar, cachedMeta, cachedCard, cachedSizeTag),
+    ]);
+
+    runBtn.disabled = false;
+
+    if (naiveResult && cachedResult) {
+      const speedup = naiveResult.totalMs / cachedResult.totalMs;
+      const box = document.getElementById('resultBox');
+      box.style.display = 'block';
+      box.innerHTML =
+        '<strong>' + size + '件</strong>の検索で、' +
+        'A版は <strong>' + naiveResult.totalMs.toFixed(0) + 'ms</strong>、' +
+        'B版は <strong>' + cachedResult.totalMs.toFixed(0) + 'ms</strong>。' +
+        'B版の方が <strong>' + speedup.toFixed(1) + '倍</strong> 速く表示されました。';
+    }
+  });
+</script>
+</body>
+</html>

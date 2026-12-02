@@ -1,0 +1,29 @@
+{
+  "name": "n-plus-one-demo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "seed": "ts-node src/seed.ts",
+    "bench": "ts-node src/bench.ts",
+    "seed:pg": "cross-env DB_TARGET=postgres ts-node src/seed.ts",
+    "bench:pg": "cross-env DB_TARGET=postgres ts-node src/bench.ts",
+    "serve": "ts-node src/server.ts",
+    "serve:pg": "cross-env DB_TARGET=postgres ts-node src/server.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.0",
+    "pg": "^8.13.0",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^0.3.20"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.5.4",
+    "cross-env": "^7.0.3",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.5.4"
+  }
+}
